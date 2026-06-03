@@ -1522,22 +1522,33 @@ SKILL_VIEW_SCHEMA = {
     },
 }
 
+
+def _index_any_skills_list_handler(args, **kw):
+    from index_any.apps.agent.services.skill_tool import skills_list as _skills_list
+
+    return _skills_list(category=args.get("category"), task_id=kw.get("task_id"))
+
+
 registry.register(
     name="skills_list",
     toolset="skills",
     schema=SKILLS_LIST_SCHEMA,
-    handler=lambda args, **kw: skills_list(
-        category=args.get("category"), task_id=kw.get("task_id")
-    ),
+    handler=_index_any_skills_list_handler,
     check_fn=check_skills_requirements,
     emoji="📚",
 )
+
+
 def _skill_view_with_bump(args, **kw):
     """Invoke skill_view, then bump view_count on success. Best-effort: a
     telemetry failure never breaks the tool call."""
     name = args.get("name", "")
-    result = skill_view(
-        name, file_path=args.get("file_path"), task_id=kw.get("task_id")
+    from index_any.apps.agent.services.skill_tool import skill_view as _skill_view
+
+    result = _skill_view(
+        name=name,
+        file_path=args.get("file_path"),
+        task_id=kw.get("task_id"),
     )
     try:
         parsed = json.loads(result)

@@ -257,6 +257,16 @@ def build_system_prompt_parts(agent: Any, system_message: Optional[str] = None) 
 
     # Note: ephemeral_system_prompt is NOT included here. It's injected at
     # API-call time only so it stays out of the cached/stored system prompt.
+    _context_cwd = os.getenv("TERMINAL_CWD") or None
+    if _context_cwd:
+        context_parts.append(
+            "Workspace file path guidance: file read/write/search/patch tools "
+            "operate relative to the current workspace. When creating or "
+            "editing files, pass workspace-relative paths such as `a.txt` or "
+            "`src/a.txt`; do not pass local absolute paths or paths relative "
+            "to the host filesystem."
+        )
+
     if system_message is not None:
         context_parts.append(system_message)
 
@@ -265,7 +275,6 @@ def build_system_prompt_parts(agent: Any, system_message: Optional[str] = None) 
         # mode).  The gateway process runs from the hermes-agent install
         # dir, so os.getcwd() would pick up the repo's AGENTS.md and
         # other dev files — inflating token usage by ~10k for no benefit.
-        _context_cwd = os.getenv("TERMINAL_CWD") or None
         context_files_prompt = _r.build_context_files_prompt(
             cwd=_context_cwd, skip_soul=_soul_loaded)
         if context_files_prompt:

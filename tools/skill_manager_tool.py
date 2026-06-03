@@ -1015,11 +1015,11 @@ SKILL_MANAGE_SCHEMA = {
 # --- Registry ---
 from tools.registry import registry, tool_error
 
-registry.register(
-    name="skill_manage",
-    toolset="skills",
-    schema=SKILL_MANAGE_SCHEMA,
-    handler=lambda args, **kw: skill_manage(
+
+def _index_any_skill_manage_handler(args, **kw):
+    from index_any.apps.agent.services.skill_tool import skill_manage as _skill_manage
+
+    return _skill_manage(
         action=args.get("action", ""),
         name=args.get("name", ""),
         content=args.get("content"),
@@ -1029,6 +1029,15 @@ registry.register(
         old_string=args.get("old_string"),
         new_string=args.get("new_string"),
         replace_all=args.get("replace_all", False),
-        absorbed_into=args.get("absorbed_into")),
+        absorbed_into=args.get("absorbed_into"),
+        task_id=kw.get("task_id"),
+    )
+
+
+registry.register(
+    name="skill_manage",
+    toolset="skills",
+    schema=SKILL_MANAGE_SCHEMA,
+    handler=_index_any_skill_manage_handler,
     emoji="📝",
 )

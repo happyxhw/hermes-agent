@@ -883,7 +883,7 @@ def _resolve_last_session(source: str = "cli") -> Optional[str]:
     """Look up the most recently-used session ID for a source."""
     db = None
     try:
-        from hermes_state import SessionDB
+        from index_any.apps.agent.services.session import SessionDB
 
         db = SessionDB()
         sessions = db.search_sessions(source=source, limit=1)
@@ -1022,7 +1022,7 @@ def _resolve_session_by_name_or_id(name_or_id: str) -> Optional[str]:
       resumed at the live tip instead of a stale parent with no messages.
     """
     try:
-        from hermes_state import SessionDB
+        from index_any.apps.agent.services.session import SessionDB
 
         db = SessionDB()
 
@@ -1075,7 +1075,7 @@ def _print_tui_exit_summary(
 
     db = None
     try:
-        from hermes_state import SessionDB
+        from index_any.apps.agent.services.session import SessionDB
 
         db = SessionDB()
         session = db.get_session(target)
@@ -13421,7 +13421,7 @@ Examples:
         import json as _json
 
         try:
-            from hermes_state import SessionDB
+            from index_any.apps.agent.services.session import SessionDB
 
             db = SessionDB()
         except Exception as e:
@@ -13601,7 +13601,7 @@ Examples:
 
     def cmd_insights(args):
         try:
-            from hermes_state import SessionDB
+            from index_any.apps.agent.services.session import SessionDB
             from agent.insights import InsightsEngine
 
             db = SessionDB()

@@ -521,6 +521,19 @@ def _get_file_ops(task_id: str = "default") -> ShellFileOperations:
     return file_ops
 
 
+def _get_s3_workspace_file_ops(task_id: str = "default"):
+    """Create index_any S3 file operations for the current workspace."""
+    del task_id
+    from types import SimpleNamespace
+
+    from index_any.apps.agent.services.filesystem import _get_s3_file_ops
+
+    workspace_path = os.environ.get("TERMINAL_CWD")
+    if not workspace_path:
+        raise ValueError("TERMINAL_CWD workspace path is required for S3 file operations")
+    return _get_s3_file_ops(SimpleNamespace(path=workspace_path))
+
+
 def clear_file_ops_cache(task_id: str = None):
     """Clear the file operations cache."""
     with _file_ops_lock:
@@ -631,7 +644,7 @@ def read_file_tool(path: str, offset: int = 1, limit: int = 500, task_id: str = 
                 pass  # stat failed — fall through to full read
 
         # ── Perform the read ──────────────────────────────────────────
-        file_ops = _get_file_ops(task_id)
+        file_ops = _get_s3_workspace_file_ops(task_id)
         result = file_ops.read_file(path, offset, limit)
         result_dict = result.to_dict()
 
@@ -914,7 +927,7 @@ def write_file_tool(path: str, content: str, task_id: str = "default",
 
         if _resolved is None:
             stale_warning = _check_file_staleness(path, task_id)
-            file_ops = _get_file_ops(task_id)
+            file_ops = _get_s3_workspace_file_ops(task_id)
             result = file_ops.write_file(path, content)
             result_dict = result.to_dict()
             if stale_warning:
@@ -930,7 +943,7 @@ def write_file_tool(path: str, content: str, task_id: str = "default",
             # fire — its message names the sibling subagent.
             cross_warning = file_state.check_stale(task_id, _resolved)
             stale_warning = _check_file_staleness(path, task_id)
-            file_ops = _get_file_ops(task_id)
+            file_ops = _get_s3_workspace_file_ops(task_id)
             result = file_ops.write_file(path, content)
             result_dict = result.to_dict()
             effective_warning = cross_warning or stale_warning
@@ -1030,7 +1043,7 @@ def patch_tool(mode: str = "replace", path: str = None, old_string: str = None,
                 if _sw:
                     stale_warnings.append(_sw)
 
-            file_ops = _get_file_ops(task_id)
+            file_ops = _get_s3_workspace_file_ops(task_id)
 
             if mode == "replace":
                 if not path:
@@ -1144,7 +1157,7 @@ def search_tool(pattern: str, target: str = "content", path: str = ".",
                 "already_searched": count,
             }, ensure_ascii=False)
 
-        file_ops = _get_file_ops(task_id)
+        file_ops = _get_s3_workspace_file_ops(task_id)
         result = file_ops.search(
             pattern=pattern, path=path, target=target, file_glob=file_glob,
             limit=limit, offset=offset, output_mode=output_mode, context=context

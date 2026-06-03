@@ -217,7 +217,7 @@ def _get_session_db() -> Optional[Any]:
     """
     try:
         from hermes_constants import get_hermes_home
-        from hermes_state import SessionDB
+        from index_any.apps.agent.services.session import SessionDB
 
         home = str(get_hermes_home())
     except Exception as exc:  # pragma: no cover

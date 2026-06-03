@@ -106,7 +106,15 @@ class InsightsEngine:
             db: A SessionDB instance (from hermes_state.py)
         """
         self.db = db
-        self._conn = db._conn
+        self._conn = getattr(db, "_conn", None)
+        self._use_orm = self._conn is None
+
+    @staticmethod
+    def _orm_models():
+        from index_any.apps.agent.models.message import Message
+        from index_any.apps.agent.models.session import Session
+
+        return Session, Message
 
     def generate(self, days: int = 30, source: str = None) -> Dict[str, Any]:
         """
@@ -198,6 +206,14 @@ class InsightsEngine:
 
     def _get_sessions(self, cutoff: float, source: str = None) -> List[Dict]:
         """Fetch sessions within the time window."""
+        if self._use_orm:
+            Session, _ = self._orm_models()
+            fields = [part.strip() for part in self._SESSION_COLS.split(",")]
+            qs = Session.objects.filter(started_at__gte=cutoff)
+            if source:
+                qs = qs.filter(source=source)
+            return list(qs.order_by("-started_at").values(*fields))
+
         if source:
             cursor = self._conn.execute(self._GET_SESSIONS_WITH_SOURCE, (cutoff, source))
         else:
@@ -212,6 +228,44 @@ class InsightsEngine:
         2. tool_calls JSON on 'assistant' role messages (covers CLI where
            tool_name is not populated on tool responses)
         """
+        if self._use_orm:
+            _, Message = self._orm_models()
+            messages = Message.objects.filter(session__started_at__gte=cutoff)
+            if source:
+                messages = messages.filter(session__source=source)
+
+            tool_counts = Counter()
+            for row in (
+                messages.filter(role="tool", tool_name__isnull=False)
+                .values("tool_name")
+                .order_by()
+            ):
+                tool_counts[row["tool_name"]] += 1
+
+            tool_calls_counts = Counter()
+            for calls in messages.filter(role="assistant", tool_calls__isnull=False).values_list("tool_calls", flat=True):
+                try:
+                    if isinstance(calls, str):
+                        calls = json.loads(calls)
+                    if isinstance(calls, list):
+                        for call in calls:
+                            func = call.get("function", {}) if isinstance(call, dict) else {}
+                            name = func.get("name")
+                            if name:
+                                tool_calls_counts[name] += 1
+                except (json.JSONDecodeError, TypeError, AttributeError):
+                    continue
+
+            if not tool_counts and tool_calls_counts:
+                tool_counts = tool_calls_counts
+            elif tool_counts and tool_calls_counts:
+                all_tools = set(tool_counts) | set(tool_calls_counts)
+                tool_counts = Counter(
+                    {tool: max(tool_counts.get(tool, 0), tool_calls_counts.get(tool, 0)) for tool in all_tools}
+                )
+
+            return [{"tool_name": name, "count": count} for name, count in tool_counts.most_common()]
+
         tool_counts = Counter()
 
         # Source 1: explicit tool_name on tool response messages
@@ -300,6 +354,21 @@ class InsightsEngine:
         """Extract per-skill usage from assistant tool calls."""
         skill_counts: Dict[str, Dict[str, Any]] = {}
 
+        if self._use_orm:
+            _, Message = self._orm_models()
+            messages = Message.objects.filter(
+                session__started_at__gte=cutoff,
+                role="assistant",
+                tool_calls__isnull=False,
+            )
+            if source:
+                messages = messages.filter(session__source=source)
+
+            rows = messages.values("tool_calls", "timestamp")
+            for row in rows:
+                self._accumulate_skill_usage(skill_counts, row["tool_calls"], row["timestamp"])
+            return list(skill_counts.values())
+
         if source:
             cursor = self._conn.execute(
                 """SELECT m.tool_calls, m.timestamp
@@ -320,60 +389,76 @@ class InsightsEngine:
             )
 
         for row in cursor.fetchall():
-            try:
-                calls = row["tool_calls"]
-                if isinstance(calls, str):
-                    calls = json.loads(calls)
-                if not isinstance(calls, list):
-                    continue
-            except (json.JSONDecodeError, TypeError):
-                continue
-
-            timestamp = row["timestamp"]
-            for call in calls:
-                if not isinstance(call, dict):
-                    continue
-                func = call.get("function", {})
-                tool_name = func.get("name")
-                if tool_name not in {"skill_view", "skill_manage"}:
-                    continue
-
-                args = func.get("arguments")
-                if isinstance(args, str):
-                    try:
-                        args = json.loads(args)
-                    except (json.JSONDecodeError, TypeError):
-                        continue
-                if not isinstance(args, dict):
-                    continue
-
-                skill_name = args.get("name")
-                if not isinstance(skill_name, str) or not skill_name.strip():
-                    continue
-
-                entry = skill_counts.setdefault(
-                    skill_name,
-                    {
-                        "skill": skill_name,
-                        "view_count": 0,
-                        "manage_count": 0,
-                        "last_used_at": None,
-                    },
-                )
-                if tool_name == "skill_view":
-                    entry["view_count"] += 1
-                else:
-                    entry["manage_count"] += 1
-
-                if timestamp is not None and (
-                    entry["last_used_at"] is None or timestamp > entry["last_used_at"]
-                ):
-                    entry["last_used_at"] = timestamp
+            self._accumulate_skill_usage(skill_counts, row["tool_calls"], row["timestamp"])
 
         return list(skill_counts.values())
 
+    @staticmethod
+    def _accumulate_skill_usage(skill_counts: Dict[str, Dict[str, Any]], calls: Any, timestamp: float | None) -> None:
+        try:
+            if isinstance(calls, str):
+                calls = json.loads(calls)
+            if not isinstance(calls, list):
+                return
+        except (json.JSONDecodeError, TypeError):
+            return
+
+        for call in calls:
+            if not isinstance(call, dict):
+                continue
+            func = call.get("function", {})
+            tool_name = func.get("name")
+            if tool_name not in {"skill_view", "skill_manage"}:
+                continue
+
+            args = func.get("arguments")
+            if isinstance(args, str):
+                try:
+                    args = json.loads(args)
+                except (json.JSONDecodeError, TypeError):
+                    continue
+            if not isinstance(args, dict):
+                continue
+
+            skill_name = args.get("name")
+            if not isinstance(skill_name, str) or not skill_name.strip():
+                continue
+
+            entry = skill_counts.setdefault(
+                skill_name,
+                {
+                    "skill": skill_name,
+                    "view_count": 0,
+                    "manage_count": 0,
+                    "last_used_at": None,
+                },
+            )
+            if tool_name == "skill_view":
+                entry["view_count"] += 1
+            else:
+                entry["manage_count"] += 1
+
+            if timestamp is not None and (
+                entry["last_used_at"] is None or timestamp > entry["last_used_at"]
+            ):
+                entry["last_used_at"] = timestamp
+
     def _get_message_stats(self, cutoff: float, source: str = None) -> Dict:
         """Get aggregate message statistics."""
+        if self._use_orm:
+            from django.db.models import Count, Q
+
+            _, Message = self._orm_models()
+            messages = Message.objects.filter(session__started_at__gte=cutoff)
+            if source:
+                messages = messages.filter(session__source=source)
+            return messages.aggregate(
+                total_messages=Count("id"),
+                user_messages=Count("id", filter=Q(role="user")),
+                assistant_messages=Count("id", filter=Q(role="assistant")),
+                tool_messages=Count("id", filter=Q(role="tool")),
+            )
+
         if source:
             cursor = self._conn.execute(
                 """SELECT

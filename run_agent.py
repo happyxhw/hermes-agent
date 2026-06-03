@@ -497,7 +497,7 @@ class AIAgent:
         if self._session_db is not None:
             return self._session_db
         try:
-            from hermes_state import SessionDB
+            from index_any.apps.agent.services.session import SessionDB
 
             self._session_db = SessionDB()
             return self._session_db

@@ -342,7 +342,7 @@ atexit.register(_shutdown_sessions)
 def _get_db():
     global _db, _db_error
     if _db is None:
-        from hermes_state import SessionDB
+        from index_any.apps.agent.services.session import SessionDB
 
         try:
             _db = SessionDB()

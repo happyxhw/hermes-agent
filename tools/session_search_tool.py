@@ -399,7 +399,7 @@ def session_search(
     """
     if db is None:
         try:
-            from hermes_state import SessionDB
+            from index_any.apps.agent.services.session import SessionDB
             db = SessionDB()
         except Exception:
             logging.debug("SessionDB unavailable for session_search", exc_info=True)
